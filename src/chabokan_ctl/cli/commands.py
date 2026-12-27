@@ -284,6 +284,30 @@ def cmd_service_action(args: Any) -> int:
         if args.watch:
             return cmd_logs_watch_name(name, args.interval)
     else:
+        api_failed = False
+        api_err_msg = ""
+        if result.strip():
+            try:
+                import json as _json
+
+                parsed = _json.loads(result)
+            except Exception:
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("success") is False:
+                api_failed = True
+                data_obj = parsed.get("data")
+                if isinstance(data_obj, dict):
+                    api_err_msg = str(data_obj.get("message") or data_obj.get("detail") or "")
+                    code = data_obj.get("code")
+                    if code is not None:
+                        api_err_msg = f"code {code}: {api_err_msg}".strip(": ")
+                if not api_err_msg:
+                    api_err_msg = str(parsed.get("message") or parsed.get("detail") or result[:300])
+        if api_failed:
+            emit.error(f"{args.action} failed — {name} ({api_err_msg})")
+            if result.strip():
+                emit.dim(result[:500])
+            return 1
         emit.ok(f"{args.action} OK — {name}")
         if result.strip():
             emit.dim(result[:500])
