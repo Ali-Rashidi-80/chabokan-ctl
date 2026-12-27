@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement or new command
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What pain are you solving on Chabokan PaaS?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety checklist
+      options:
+        - label: This change must not weaken false-restart defenses or orphan-purge guards
+          required: true

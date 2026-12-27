@@ -1,0 +1,39 @@
+# Python / tooling
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.venv/
+__pycache__/
+*.py[cod]
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Secrets — never commit real tokens or private env files
+.env
+.env.*
+!.env.example
+!.env.chabokan.example
+chabokan.env
+*.bak
+private/
+*.log
+.qa-audit-logs/
+audit-*.json
+qa-*.json
+report*.json
+
+# Generated RTL lab artifacts
+docs/rtl-judgment-latest.json
+docs/rtl-judgment-latest.md
+
+# Optional vendor bundles
+vendor/*.vsix
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

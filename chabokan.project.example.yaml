@@ -1,0 +1,26 @@
+# chabokan-ctl — generic Chabokan project profile
+# Copy to the repo root as ``chabokan.project.yaml`` and edit.
+
+name: myapp
+display_name: My App
+project_prefix: myapp
+
+# Optional: path to Hub API token + FTP secrets (gitignored)
+env_file: .env.chabokan
+
+api_base: https://hub.chabokan.net/fa/api/v1
+api_fallback: https://apihub2.chabokan.net/fa/api/v1
+
+services:
+  api:
+    label: API
+    service_name: myapp-api
+    stack: python-fastapi
+    public_url: https://api.example.com
+    ftp_remote_root: app
+  web:
+    label: Frontend
+    service_name: myapp-web
+    stack: nextjs
+    public_url: https://www.example.com
+    ftp_remote_root: /

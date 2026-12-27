@@ -1,0 +1,25 @@
+# GitHub repository settings (enable in repo Settings → General)
+
+repository:
+  name: chabokan-ctl
+  description: Generic Chabokan PaaS deploy toolkit — FTP sync, Hub API, Rich CLI
+  homepage: https://github.com/Ali-Rashidi-80/chabokan-ctl#readme
+  topics:
+    - chabokan
+    - deploy
+    - ftp
+    - paas
+    - python
+    - cli
+    - rich
+    - typer
+    - iran
+  has_discussions: true
+  vulnerability_alerts: true
+
+branch_protection:
+  main:
+    require_pull_request: true
+    require_status_checks:
+      - CI / qa (3.11)
+      - CI / qa (3.12)

@@ -1,0 +1,327 @@
+# chabokan-ctl — reference project profile (all Chabokan stack types)
+#
+# Purpose: dev/test catalog for the toolkit repo + copy-paste template for multi-service
+# deployments. Replace service_name, URLs, and FTP roots with your Hub panel values.
+#
+# Stack ids match platform/platform_profiles.py (CHABOKAN_OFFICIAL_SERVICES + extensions).
+# Secrets: .env.chabokan (see .env.chabokan.example) — never commit real tokens.
+
+name: myapp
+display_name: My App — Full Stack Reference
+project_prefix: myapp
+
+env_file: .env.chabokan.example
+
+api_base: https://hub.chabokan.net/fa/api/v1
+api_fallback: https://apihub2.chabokan.net/fa/api/v1
+
+services:
+  # ── Python runtimes ──────────────────────────────────────────────────────────
+  api:
+    label: FastAPI Backend
+    service_name: myapp-api
+    stack: python-fastapi
+    public_url: https://api.example.com
+    ftp_remote_root: app
+    ftp_preserve_prefixes:
+      - static/uploads
+      - logs
+      - backups
+      - data
+    health:
+      - name: API health
+        path: /api/health
+        stealth: true
+        ok_codes: [200, 502, 503]
+
+  django:
+    label: Django Backend
+    service_name: myapp-django
+    stack: python-django
+    public_url: https://django.example.com
+    ftp_remote_root: /
+    health:
+      - name: Django health
+        path: /health/
+
+  flask:
+    label: Flask Backend
+    service_name: myapp-flask
+    stack: python-flask
+    public_url: https://flask.example.com
+    ftp_remote_root: /
+    health:
+      - name: Flask health
+        path: /health
+
+  streamlit:
+    label: Streamlit App
+    service_name: myapp-streamlit
+    stack: python-streamlit
+    public_url: https://streamlit.example.com
+    ftp_remote_root: /
+    health:
+      - name: Streamlit home
+        path: /
+
+  # ── Node / JS frontends & APIs ───────────────────────────────────────────────
+  web:
+    label: Static Frontend (nginx)
+    service_name: myapp-web
+    stack: nginx-static
+    public_url: https://www.example.com
+    ftp_remote_root: /
+    health:
+      - name: Web health
+        path: /health
+      - name: Web home
+        path: /
+
+  next:
+    label: Next.js App
+    service_name: myapp-next
+    stack: node-next
+    public_url: https://next.example.com
+    ftp_remote_root: /
+    health:
+      - name: Next home
+        path: /
+
+  react:
+    label: React (Vite/webpack)
+    service_name: myapp-react
+    stack: node-react
+    public_url: https://react.example.com
+    ftp_remote_root: /
+    health:
+      - name: React home
+        path: /
+
+  express:
+    label: Node Express API
+    service_name: myapp-express
+    stack: node-express
+    public_url: https://express.example.com
+    ftp_remote_root: /
+    health:
+      - name: Express health
+        path: /health
+
+  nuxt:
+    label: Nuxt.js App
+    service_name: myapp-nuxt
+    stack: node-nuxt
+    public_url: https://nuxt.example.com
+    ftp_remote_root: /
+    health:
+      - name: Nuxt home
+        path: /
+
+  nest:
+    label: NestJS API
+    service_name: myapp-nest
+    stack: node-nest
+    public_url: https://nest.example.com
+    ftp_remote_root: /
+    health:
+      - name: Nest health
+        path: /health
+
+  # ── Mobile / cross-platform ──────────────────────────────────────────────────
+  flutter:
+    label: Flutter Web
+    service_name: myapp-flutter
+    stack: flutter-web
+    public_url: https://flutter.example.com
+    ftp_remote_root: /
+    health:
+      - name: Flutter home
+        path: /
+      - name: Flutter health
+        path: /health
+
+  # ── PHP ecosystems ───────────────────────────────────────────────────────────
+  wp:
+    label: WordPress
+    service_name: myapp-wp
+    stack: php-wordpress
+    public_url: https://wp.example.com
+    ftp_remote_root: /
+    ftp_preserve_prefixes:
+      - wp-content/uploads
+      - wp-content/cache
+    health:
+      - name: WP REST
+        path: /wp-json
+      - name: WP GraphQL
+        path: /graphql/
+
+  laravel:
+    label: Laravel App
+    service_name: myapp-laravel
+    stack: php-laravel
+    public_url: https://laravel.example.com
+    ftp_remote_root: /
+    health:
+      - name: Laravel health
+        path: /health
+
+  php:
+    label: PHP Generic
+    service_name: myapp-php
+    stack: php-generic
+    public_url: https://php.example.com
+    ftp_remote_root: /
+    health:
+      - name: PHP home
+        path: /
+
+  # ── JVM / Go / Ruby / .NET / Rust ───────────────────────────────────────────
+  spring:
+    label: Java Spring Boot
+    service_name: myapp-spring
+    stack: java-spring
+    public_url: https://spring.example.com
+    ftp_remote_root: /
+    health:
+      - name: Spring actuator
+        path: /actuator/health
+
+  go:
+    label: Go HTTP Service
+    service_name: myapp-go
+    stack: go
+    public_url: https://go.example.com
+    ftp_remote_root: /
+    health:
+      - name: Go health
+        path: /health
+
+  rails:
+    label: Ruby on Rails
+    service_name: myapp-rails
+    stack: ruby-rails
+    public_url: https://rails.example.com
+    ftp_remote_root: /
+    health:
+      - name: Rails health
+        path: /health
+
+  dotnet:
+    label: ASP.NET Core
+    service_name: myapp-dotnet
+    stack: dotnet
+    public_url: https://dotnet.example.com
+    ftp_remote_root: /
+    health:
+      - name: .NET health
+        path: /health
+
+  rust:
+    label: Rust HTTP Service
+    service_name: myapp-rust
+    stack: rust
+    public_url: https://rust.example.com
+    ftp_remote_root: /
+    health:
+      - name: Rust health
+        path: /health
+
+  # ── Docker / custom images ───────────────────────────────────────────────────
+  docker:
+    label: Custom Docker
+    service_name: myapp-docker
+    stack: docker-custom
+    public_url: https://docker.example.com
+    ftp_remote_root: /
+    health:
+      - name: Custom health
+        path: /health
+
+  gitlab_runner:
+    label: GitLab Runner
+    service_name: myapp-gitlab-runner
+    stack: docker-custom
+    public_url: https://runner.example.com
+    ftp_remote_root: /
+    health:
+      - name: Runner health
+        path: /health
+
+  worker:
+    label: Background Worker
+    service_name: myapp-worker
+    stack: generic
+    public_url: https://worker.example.com
+    ftp_remote_root: app
+    health:
+      - name: Worker health
+        path: /health
+
+  # ── Data stores & object storage (Chabokan managed containers) ───────────────
+  postgres:
+    label: PostgreSQL
+    service_name: myapp-postgres
+    stack: database-postgres
+    public_url: ""
+    ftp_remote_root: /
+    # Databases: FTP ship is rarely used — profile enables log markers + doctor hints.
+
+  mysql:
+    label: MySQL / MariaDB
+    service_name: myapp-mysql
+    stack: database-mysql
+    public_url: ""
+    ftp_remote_root: /
+
+  redis:
+    label: Redis
+    service_name: myapp-redis
+    stack: database-redis
+    public_url: ""
+    ftp_remote_root: /
+
+  mongodb:
+    label: MongoDB
+    service_name: myapp-mongodb
+    stack: database-mongodb
+    public_url: ""
+    ftp_remote_root: /
+
+  mssql:
+    label: SQL Server
+    service_name: myapp-mssql
+    stack: database-mssql
+    public_url: ""
+    ftp_remote_root: /
+
+  minio:
+    label: MinIO (S3-compatible)
+    service_name: myapp-minio
+    stack: minio-s3
+    public_url: https://minio.example.com
+    ftp_remote_root: /
+    health:
+      - name: MinIO live
+        path: /minio/health/live
+
+  # ── ERP / analytics ──────────────────────────────────────────────────────────
+  odoo:
+    label: Odoo ERP
+    service_name: myapp-odoo
+    stack: odoo
+    public_url: https://odoo.example.com
+    ftp_remote_root: /
+    health:
+      - name: Odoo web
+        path: /web/health
+
+  matomo:
+    label: Matomo Analytics
+    service_name: myapp-matomo
+    stack: php-generic
+    public_url: https://matomo.example.com
+    ftp_remote_root: /
+    health:
+      - name: Matomo home
+        path: /

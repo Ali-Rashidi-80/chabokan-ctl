@@ -1,0 +1,46 @@
+name: Bug report
+description: Report incorrect behavior, crashes, or deploy safety issues
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **chabokan-ctl**. Do **not** paste real API tokens or FTP passwords.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      placeholder: Describe the failure and the command you ran.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. chabokan ship api --dry-run
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: chabokan-ctl version
+      placeholder: "2.0.5"
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true

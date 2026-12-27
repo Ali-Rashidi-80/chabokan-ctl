@@ -1,0 +1,27 @@
+site_name: chabokan-ctl
+site_description: Chabokan PaaS deploy toolkit
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.tabs
+    - content.code.copy
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - Commands: commands.md
+  - GUI & menu: gui-and-menu.md
+  - Persian / RTL: i18n-persian.md
+  - FTP & restart: ftp-and-restart.md
+  - Stacks: stacks.md
+  - Ops:
+      - Deploy recovery (EN): ops/deploy-recovery-runbook.md
+      - بازیابی deploy (FA): ops/deploy-recovery-runbook.fa.md
+  - Dual-repo sync: dual-repo.md
+  - Contributing: contributing.md
+  - Migration v2: migration-v2.md
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences
+  - tables
