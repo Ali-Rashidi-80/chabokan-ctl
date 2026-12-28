@@ -31,6 +31,34 @@ ORPHAN_MASS_DELETE_MIN = 20
 LOCAL_HASH_WORKERS = min(8, (os.cpu_count() or 4))
 # Parallel FTP RETR workers for cold hash checks (separate connections).
 RETR_WORKERS = max(1, min(8, int(os.environ.get("CHABOKAN_FTP_RETR_WORKERS", "4") or "4")))
+# Parallel control-socket workers for STAT -l indexing and batched MDTM (zero PASV sockets).
+INDEX_WORKERS = max(1, min(8, int(os.environ.get("CHABOKAN_FTP_INDEX_WORKERS", "6") or "6")))
+
+
+def _parse_unix_list_line(line: str) -> tuple[str, bool, int | None] | None:
+    """Parse one `STAT -l` / `LIST` line into (name, is_dir, size_or_none)."""
+    s = line.strip()
+    if not s or s.startswith(("213-", "213 ", "total ")):
+        return None
+    parts = s.split(None, 8)
+    if len(parts) < 9:
+        return None
+    perm = parts[0]
+    if len(perm) < 10 or perm[0] not in "-dlcbps":
+        return None
+    name = parts[8]
+    if perm[0] == "l" and " -> " in name:
+        name = name.split(" -> ", 1)[0]
+    if name in {".", ".."} or not name:
+        return None
+    is_dir = perm[0] == "d"
+    size: int | None = None
+    if not is_dir:
+        try:
+            size = int(parts[4])
+        except ValueError:
+            size = None
+    return name, is_dir, size
 
 
 class OrphanPurgeAborted(RuntimeError):
@@ -626,65 +654,264 @@ class FtpSyncClient:
                 self.connect()
                 time.sleep(attempt)
 
+    def _build_remote_index_stat_parallel(
+        self,
+        root: str,
+        preserve: tuple[str, ...],
+        *,
+        workers: int = INDEX_WORKERS,
+    ) -> dict[str, RemoteIndexEntry] | None:
+        """Fast control-socket BFS via `STAT -l` (zero PASV data sockets).
+
+        On vsFTPd 3.0.5 (Chabokan), `MLSD` returns 500 while `STAT -l` runs
+        ~16x faster per directory than `LIST` and ~100x faster than `NLST+SIZE+MDTM`.
+        Returns None if `STAT -l` is unsupported so caller falls back cleanly.
+        """
+        import queue as _queue
+        import threading as _threading
+
+        start_dir = root or "/"
+        if not start_dir.startswith("/"):
+            start_dir = f"/{start_dir}"
+        # Probe single STAT -l first on the existing control socket.
+        try:
+            probe_resp = self.ftp.sendcmd(f"STAT -l {start_dir}")
+        except Exception:
+            return None
+        if not any(_parse_unix_list_line(ln) is not None for ln in probe_resp.splitlines()):
+            # Empty dir or non-POSIX STAT response — confirm it actually returned 213.
+            if not probe_resp.lstrip().startswith("213"):
+                return None
+
+        index: dict[str, RemoteIndexEntry] = {}
+        dir_q: _queue.Queue[str] = _queue.Queue()
+        visited: set[str] = {self._normalize_remote(start_dir) or "/"}
+        lock = _threading.Lock()
+        pending = 0
+        stat_failed = False
+
+        def _ingest(cur_dir: str, resp: str) -> None:
+            nonlocal pending
+            for ln in resp.splitlines():
+                parsed = _parse_unix_list_line(ln)
+                if parsed is None:
+                    continue
+                name, is_dir, size = parsed
+                child = f"{cur_dir.rstrip('/')}/{name}" if cur_dir != "/" else f"/{name}"
+                norm = self._normalize_remote(child)
+                if self._is_preserved_path(norm, preserve):
+                    continue
+                if is_dir:
+                    if norm not in visited:
+                        visited.add(norm)
+                        dir_q.put(f"/{norm}" if not norm.startswith("/") else norm)
+                        pending += 1
+                else:
+                    index[norm] = RemoteIndexEntry(size=size, mtime=None)
+
+        with lock:
+            _ingest(start_dir, probe_resp)
+
+        if pending == 0:
+            return index
+
+        worker_n = max(1, min(workers, pending))
+        conns: list[FtpSyncClient] = []
+        for _ in range(worker_n):
+            c = FtpSyncClient(self.target, retries=self.retries)
+            try:
+                c.connect()
+                conns.append(c)
+            except Exception as exc:
+                logger.debug("STAT -l pool open stopped at %d/%d: %s", len(conns), worker_n, exc)
+                break
+        if not conns:
+            conns = [self]
+        own_conns = conns != [self]
+        conn_pool: _queue.Queue[FtpSyncClient] = _queue.Queue()
+        for c in conns:
+            conn_pool.put(c)
+
+        def _worker() -> None:
+            nonlocal pending, stat_failed
+            while True:
+                with lock:
+                    if pending == 0 or stat_failed:
+                        return
+                try:
+                    d = dir_q.get(timeout=0.05)
+                except _queue.Empty:
+                    continue
+                client = conn_pool.get()
+                try:
+                    resp = client.ftp.sendcmd(f"STAT -l {d}")
+                    with lock:
+                        _ingest(d, resp)
+                except Exception as exc:
+                    msg = str(exc)
+                    if msg.startswith(("500", "502", "504")):
+                        with lock:
+                            stat_failed = True
+                    else:
+                        logger.debug("STAT -l skipped %s: %s", d, exc)
+                finally:
+                    conn_pool.put(client)
+                    with lock:
+                        pending -= 1
+
+        try:
+            with ThreadPoolExecutor(max_workers=len(conns)) as ex:
+                futs = [ex.submit(_worker) for _ in range(len(conns))]
+                for fut in as_completed(futs):
+                    fut.result()
+        finally:
+            if own_conns:
+                for c in conns:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+        return None if stat_failed else index
+
+    def parallel_remote_mdtm(
+        self,
+        remote_paths: list[str],
+        *,
+        workers: int = INDEX_WORKERS,
+    ) -> dict[str, int | None]:
+        """Batch-fetch exact second-level MDTM over pooled control sockets."""
+        paths = [self._normalize_remote(p) for p in remote_paths]
+        if not paths:
+            return {}
+        if len(paths) == 1:
+            return {paths[0]: self._remote_mtime(paths[0])}
+        worker_n = max(1, min(workers, len(paths)))
+        chunks: list[list[str]] = [[] for _ in range(worker_n)]
+        for i, p in enumerate(paths):
+            chunks[i % worker_n].append(p)
+        target = self.target
+        retries = self.retries
+        out: dict[str, int | None] = {}
+
+        def _worker(chunk: list[str]) -> dict[str, int | None]:
+            local_out: dict[str, int | None] = {}
+            client = FtpSyncClient(target, retries=retries)
+            try:
+                client.connect()
+                for p in chunk:
+                    local_out[p] = client._remote_mtime(p)
+            finally:
+                client.close()
+            return local_out
+
+        try:
+            with ThreadPoolExecutor(max_workers=worker_n) as pool:
+                futs = [pool.submit(_worker, c) for c in chunks if c]
+                for fut in as_completed(futs):
+                    out.update(fut.result())
+            return out
+        except Exception as exc:
+            logger.warning("Parallel MDTM (%d workers) failed (%s); falling back sequentially.", worker_n, exc)
+            return {p: self._remote_mtime(p) for p in paths}
+
     def build_remote_index(
         self,
         remote_root: str = "/",
         *,
         preserve_prefixes: tuple[str, ...] = (),
     ) -> dict[str, RemoteIndexEntry]:
-        """One MLSD walk → size/mtime map (avoids per-file SIZE/MDTM round-trips)."""
+        """One fast walk → size/mtime map (`MLSD`, else parallel `STAT -l`, else `NLST`)."""
         root = self._normalize_remote(remote_root).rstrip("/")
         preserve = tuple(self._normalize_remote(p).rstrip("/") for p in preserve_prefixes)
         index: dict[str, RemoteIndexEntry] = {}
+        mlsd_unsupported = False
 
         def walk(directory: str) -> None:
+            nonlocal mlsd_unsupported
             norm_dir = self._normalize_remote(directory)
             if self._is_preserved_path(norm_dir, preserve):
                 return
-            try:
-                entries = list(self.ftp.mlsd(directory))
-            except Exception:
-                # Fallback: NLST + SIZE/MDTM (slower, still better than blind RETR).
+            if not mlsd_unsupported:
                 try:
-                    names = list(self.ftp.nlst(directory))
-                except Exception:
-                    return
-                for name in names:
-                    base = name.rsplit("/", 1)[-1]
-                    if base in {".", ".."}:
-                        continue
-                    child = f"{directory.rstrip('/')}/{base}" if directory else base
-                    child_norm = self._normalize_remote(child)
-                    if self._is_preserved_path(child_norm, preserve):
-                        continue
-                    size = self._remote_size(child_norm)
-                    if size is None:
-                        walk(child_norm)
+                    entries = list(self.ftp.mlsd(directory))
+                except Exception as exc:
+                    if str(exc).startswith(("500", "502", "504")):
+                        mlsd_unsupported = True
                     else:
-                        index[child_norm] = RemoteIndexEntry(
-                            size=size, mtime=self._remote_mtime(child_norm)
-                        )
+                        entries = None  # type: ignore[assignment]
+                else:
+                    for name, facts in entries:
+                        if name in {".", ".."}:
+                            continue
+                        path = f"{directory.rstrip('/')}/{name}" if directory else name
+                        norm = self._normalize_remote(path)
+                        if self._is_preserved_path(norm, preserve):
+                            continue
+                        entry_type = (facts.get("type") or "file").lower()
+                        if entry_type == "dir":
+                            walk(norm)
+                            continue
+                        size_raw = facts.get("size")
+                        try:
+                            size = int(size_raw) if size_raw is not None else None
+                        except (TypeError, ValueError):
+                            size = None
+                        mtime = _parse_mlsd_mtime(facts.get("modify"))
+                        index[norm] = RemoteIndexEntry(size=size, mtime=mtime)
+                    return
+            if mlsd_unsupported:
                 return
-            for name, facts in entries:
-                if name in {".", ".."}:
+            # Transient single-dir MLSD error fallback: NLST + SIZE/MDTM.
+            try:
+                names = list(self.ftp.nlst(directory))
+            except Exception:
+                return
+            for name in names:
+                base = name.rsplit("/", 1)[-1]
+                if base in {".", ".."}:
                     continue
-                path = f"{directory.rstrip('/')}/{name}" if directory else name
-                norm = self._normalize_remote(path)
-                if self._is_preserved_path(norm, preserve):
+                child = f"{directory.rstrip('/')}/{base}" if directory else base
+                child_norm = self._normalize_remote(child)
+                if self._is_preserved_path(child_norm, preserve):
                     continue
-                entry_type = (facts.get("type") or "file").lower()
-                if entry_type == "dir":
-                    walk(norm)
-                    continue
-                size_raw = facts.get("size")
-                try:
-                    size = int(size_raw) if size_raw is not None else None
-                except (TypeError, ValueError):
-                    size = None
-                mtime = _parse_mlsd_mtime(facts.get("modify"))
-                index[norm] = RemoteIndexEntry(size=size, mtime=mtime)
+                size = self._remote_size(child_norm)
+                if size is None:
+                    walk(child_norm)
+                else:
+                    index[child_norm] = RemoteIndexEntry(
+                        size=size, mtime=self._remote_mtime(child_norm)
+                    )
 
         walk(root or ".")
+        if mlsd_unsupported:
+            fast = self._build_remote_index_stat_parallel(root or "/", preserve)
+            if fast is not None:
+                index = fast
+            else:
+                def walk_nlst(directory: str) -> None:
+                    norm_dir = self._normalize_remote(directory)
+                    if self._is_preserved_path(norm_dir, preserve):
+                        return
+                    try:
+                        names = list(self.ftp.nlst(directory))
+                    except Exception:
+                        return
+                    for name in names:
+                        base = name.rsplit("/", 1)[-1]
+                        if base in {".", ".."}:
+                            continue
+                        child = f"{directory.rstrip('/')}/{base}" if directory else base
+                        child_norm = self._normalize_remote(child)
+                        if self._is_preserved_path(child_norm, preserve):
+                            continue
+                        size = self._remote_size(child_norm)
+                        if size is None:
+                            walk_nlst(child_norm)
+                        else:
+                            index[child_norm] = RemoteIndexEntry(
+                                size=size, mtime=self._remote_mtime(child_norm)
+                            )
+                walk_nlst(root or ".")
         if root:
             prefix = f"{root}/"
             index = {p: meta for p, meta in index.items() if p == root or p.startswith(prefix)}
@@ -1056,6 +1283,25 @@ class FtpSyncClient:
             and path.name not in skip
         ]
         path_by_remote = {remote: local for local, remote in items}
+
+        # ── Phase 0.5: batch MDTM when STAT -l left mtime=None ────────────
+        if skip_existing and not force and remote_index is not None and remote_manifest:
+            need_mdtm: list[str] = []
+            for _path, remote_path in items:
+                idx_e = remote_index.get(remote_path)
+                if idx_e is None or idx_e.mtime is not None:
+                    continue
+                local_fp = manifest[remote_path]
+                if idx_e.size != local_fp.size:
+                    continue
+                man_e = remote_manifest.get(remote_path)
+                if man_e and man_e.get("mtime") is not None and manifest_entry_matches(local_fp, man_e):
+                    need_mdtm.append(remote_path)
+            if len(need_mdtm) > 1:
+                mdtm_map = self.parallel_remote_mdtm(need_mdtm)
+                for rp, mt in mdtm_map.items():
+                    old = remote_index[rp]
+                    remote_index[rp] = RemoteIndexEntry(size=old.size, mtime=mt)
 
         # ── Phase 1: cheap classify (no RETR) ─────────────────────────────
         to_upload: list[tuple[Path, str, FileFingerprint, str]] = []
