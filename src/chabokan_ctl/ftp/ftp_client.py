@@ -376,6 +376,11 @@ class FtpSyncClient:
                     )
                 try:
                     ftp.set_pasv(True)
+                    ftp.encoding = "utf-8"
+                    try:
+                        ftp.sendcmd("OPTS UTF8 ON")
+                    except Exception as utf8_exc:
+                        logger.debug("OPTS UTF8 ON skipped (%s): %s", self.target.host, utf8_exc)
                 except Exception:
                     _safe_close_ftp(ftp)
                     raise
@@ -670,8 +675,9 @@ class FtpSyncClient:
         import queue as _queue
         import threading as _threading
 
+        use_abs = (root or "/").startswith("/")
         start_dir = root or "/"
-        if not start_dir.startswith("/"):
+        if use_abs and not start_dir.startswith("/"):
             start_dir = f"/{start_dir}"
         # Probe single STAT -l first on the existing control socket.
         try:
@@ -704,7 +710,7 @@ class FtpSyncClient:
                 if is_dir:
                     if norm not in visited:
                         visited.add(norm)
-                        dir_q.put(f"/{norm}" if not norm.startswith("/") else norm)
+                        dir_q.put(f"/{norm}" if use_abs and not norm.startswith("/") else norm)
                         pending += 1
                 else:
                     index[norm] = RemoteIndexEntry(size=size, mtime=None)
@@ -716,18 +722,16 @@ class FtpSyncClient:
             return index
 
         worker_n = max(1, min(workers, pending))
-        conns: list[FtpSyncClient] = []
-        for _ in range(worker_n):
+        extra_conns: list[FtpSyncClient] = []
+        for _ in range(max(0, worker_n - 1)):
             c = FtpSyncClient(self.target, retries=self.retries)
             try:
                 c.connect()
-                conns.append(c)
+                extra_conns.append(c)
             except Exception as exc:
-                logger.debug("STAT -l pool open stopped at %d/%d: %s", len(conns), worker_n, exc)
+                logger.debug("STAT -l pool open stopped at %d/%d: %s", 1 + len(extra_conns), worker_n, exc)
                 break
-        if not conns:
-            conns = [self]
-        own_conns = conns != [self]
+        conns: list[FtpSyncClient] = [self, *extra_conns]
         conn_pool: _queue.Queue[FtpSyncClient] = _queue.Queue()
         for c in conns:
             conn_pool.put(c)
@@ -765,12 +769,11 @@ class FtpSyncClient:
                 for fut in as_completed(futs):
                     fut.result()
         finally:
-            if own_conns:
-                for c in conns:
-                    try:
-                        c.close()
-                    except Exception:
-                        pass
+            for c in extra_conns:
+                try:
+                    c.close()
+                except Exception:
+                    pass
         return None if stat_failed else index
 
     def parallel_remote_mdtm(
@@ -884,7 +887,8 @@ class FtpSyncClient:
 
         walk(root or ".")
         if mlsd_unsupported:
-            fast = self._build_remote_index_stat_parallel(root or "/", preserve)
+            stat_root = (f"/{root}" if remote_root.startswith("/") and root else (root or (remote_root if remote_root.startswith("/") else ".")))
+            fast = self._build_remote_index_stat_parallel(stat_root, preserve)
             if fast is not None:
                 index = fast
             else:

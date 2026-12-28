@@ -1152,7 +1152,7 @@ def deploy_one(
                 skip_paths=target.ftp.skip_paths,
             )
             force_upload = bool(force or clean)
-            console.print("  [dim]Indexing remote FTP tree (MLSD)…[/dim]")
+            console.print("  [dim]Indexing remote FTP tree (MLSD/STAT)…[/dim]")
             remote_index = None
             remote_manifest = None
             if not force_upload:
